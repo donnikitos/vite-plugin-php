@@ -88,7 +88,7 @@ const phpProxy: Connect.NextHandleFunction = async (req, res, next) => {
 					const phpResult = await new Promise<{
 						statusCode: number | undefined;
 						headers: http.IncomingHttpHeaders;
-						content: string;
+						content: string | Buffer;
 					}>(async (resolve, reject) => {
 						const chunks: any[] = [];
 						let statusCode: IncomingMessage['statusCode'];
@@ -118,25 +118,35 @@ const phpProxy: Connect.NextHandleFunction = async (req, res, next) => {
 								reject(error);
 							})
 							.on('close', () => {
-								let content =
-									Buffer.concat(chunks).toString('utf8');
+								// Keep non-HTML responses as raw bytes so binary
+								// payloads such as images are not corrupted by a
+								// UTF-8 round trip.
+								let content: string | Buffer =
+									Buffer.concat(chunks);
 
 								if (
 									incomingHeaders['content-type']?.includes(
 										'text/html',
-									) &&
-									content.includes('</head>') &&
-									!viteClientInjectionPattern.test(content)
+									)
 								) {
-									content = content.replace(
-										'</head>',
-										`${viteClientInjection}</head>`,
-									);
+									let html = content.toString('utf8');
 
-									if (incomingHeaders['content-length']) {
-										incomingHeaders['content-length'] =
-											`${content.length}`;
+									if (
+										html.includes('</head>') &&
+										!viteClientInjectionPattern.test(html)
+									) {
+										html = html.replace(
+											'</head>',
+											`${viteClientInjection}</head>`,
+										);
+
+										if (incomingHeaders['content-length']) {
+											incomingHeaders['content-length'] =
+												`${Buffer.byteLength(html)}`;
+										}
 									}
+
+									content = html;
 								}
 
 								resolve({
